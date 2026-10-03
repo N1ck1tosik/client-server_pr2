@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="UdpClient/UdpClient.csproj" />
+  <Project Path="UdpServer/UdpServer.csproj" />
+</Solution>
