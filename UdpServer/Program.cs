@@ -3,53 +3,111 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Diagnostics;
+using Protocol;
 
 class Program
 {
     static void Main()
     {
-    Socket socket = new Socket( //создание сокета 
-    AddressFamily.InterNetwork,
-    SocketType.Dgram,
-    ProtocolType.Udp
-    );
+        // Создание UDP-сокета
+        using Socket socket = new Socket(
+            AddressFamily.InterNetwork,
+            SocketType.Dgram,
+            ProtocolType.Udp
+        );
 
-        socket.Bind( //привязка сокета к порту
-            new IPEndPoint(
-                IPAddress.Any,
-                5000
-            )
+        // Привязка к порту 5000
+        socket.Bind(
+            new IPEndPoint(IPAddress.Any, 5000)
         );
 
         Log("UDP-сервер запущен.");
         Log("Сервер ожидает сообщения на порту 5000.");
 
-        byte[] buffer = new byte[1024]; //создание буфера
+        byte[] buffer = new byte[1024];
 
-        while (true) //бесконечный цикл 
+        while (true)
         {
-            EndPoint clientEndPoint = new IPEndPoint( //создание точки клиента 
-                IPAddress.Any,
-                0
+            EndPoint clientEndPoint = new IPEndPoint(
+                IPAddress.Any, 0
             );
 
-            int received = socket.ReceiveFrom( //получение UPD-пакета
+            // Получение UDP-пакета
+            int received = socket.ReceiveFrom(
                 buffer,
                 ref clientEndPoint
             );
 
-            string message = Encoding.UTF8.GetString( //байты в строку
-                buffer,
-                0,
-                received
-            ).Trim();//убрать лишние пробелы и символы переноса строки по краям
+            // Проверка пустого пакета
+            if (received == 0)
+            {
+                Log("Получен пустой пакет.");
+                continue;
+            }
+
+            // Копируем только полученные байты
+            byte[] receivedBytes = new byte[received];
+            Array.Copy(buffer, receivedBytes, received);
+
+            // =====================================
+            // НОВОЕ: ОБРАБОТКА БИНАРНОГО PING
+            // =====================================
+
+            if (receivedBytes[0] == (byte)PacketType.Ping)
+            {
+                // Фиксируем время получения пакета
+                ulong serverReceiveTimeUs = GetTimeUs();
+
+                if (PacketSerializer.TryDeserializePing(
+                    receivedBytes,
+                    out PingPacket? ping))
+                {
+                    // Время перед формированием ответа
+                    ulong serverSendTimeUs = GetTimeUs();
+
+                    // Сериализация PONG
+                    byte[] pongBytes =
+                        PacketSerializer.SerializePong(
+                            ping!.SequenceNumber,
+                            ping.ClientSendTimeUs,
+                            serverReceiveTimeUs,
+                            serverSendTimeUs
+                        );
+
+                    // Отправка PONG клиенту
+                    socket.SendTo(
+                        pongBytes,
+                        clientEndPoint
+                    );
+
+                    Log(
+                        $"PING #{ping.SequenceNumber} получен. " +
+                        "PONG отправлен."
+                    );
+                }
+                else
+                {
+                    Log("Ошибка: некорректный PING-пакет.");
+                }
+
+                continue;
+            }
+
+            // =====================================
+            // СТАРАЯ ОБРАБОТКА MOVEMENT / SHOOT
+            // =====================================
+
+            string message = Encoding.UTF8.GetString(
+                receivedBytes
+            ).Trim();
 
             Log($"Получено от {clientEndPoint}: {message}");
 
-            string response = ProcessCommand(message); //обработка команды
+            string response = ProcessCommand(message);
 
             byte[] responseBytes =
-                Encoding.UTF8.GetBytes(response); //ответ в байты
+                Encoding.UTF8.GetBytes(response);
 
             socket.SendTo(
                 responseBytes,
@@ -59,6 +117,26 @@ class Program
             Log($"Ответ клиенту: {response}");
         }
     }
+
+    // =====================================
+    // НОВОЕ: МОНОТОННОЕ ВРЕМЯ
+    // =====================================
+
+    static ulong GetTimeUs()
+    {
+        // Stopwatch не зависит от изменения системных часов
+        long ticks = Stopwatch.GetTimestamp();
+
+        return (ulong)(
+            ticks / Stopwatch.Frequency * 1_000_000L +
+            ticks % Stopwatch.Frequency * 1_000_000L
+                / Stopwatch.Frequency
+        );
+    }
+
+    // =====================================
+    // ОБРАБОТКА СТАРЫХ КОМАНД
+    // =====================================
 
     static string ProcessCommand(string message)
     {
@@ -72,7 +150,7 @@ class Program
             return "ERROR Empty command";
         }
 
-        string command = parts[0].ToUpper(); //определение команды
+        string command = parts[0].ToUpperInvariant();
 
         if (command == "MOVEMENT")
         {
@@ -117,11 +195,11 @@ class Program
         return "ERROR Unknown command";
     }
 
+    // Логирование с отметкой времени
     static void Log(string message)
     {
         Console.WriteLine(
             $"[{DateTime.Now:HH:mm:ss}] {message}"
         );
     }
-
 }

@@ -2,11 +2,11 @@ namespace Protocol
 {
     public class PingPacket
     {
-        public unshort SequenceNumber
+        public ushort SequenceNumber
         {
             get; set;
         }
-        public unlong ClientSendTimeUs
+        public ulong ClientSendTimeUs
         {
             get; set;
         }

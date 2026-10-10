@@ -6,18 +6,18 @@ public class PacketHeader
     {
         get; set;
     }
-    public unshort SequenceNumber
+    public ushort SequenceNumber
     {
         get; set;
     }
-    public unshort PayloadSize
+    public ushort PayloadSize
     {
         get; set;
     }
-    public unshort Protocolversion
+    public ushort Protocolversion
     {
         get; set;
     }
-    public const unshort
+    public const ushort
 CurrentProtocolVersion = 1;
 }
