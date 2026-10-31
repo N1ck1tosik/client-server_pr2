@@ -22,11 +22,11 @@
 
 Сервер:
 
-dotnet run --project server/server.csproj
+dotnet run --project UdpServererver/UdpServererver.csproj
 
 Клиент:
 
-dotnet run --project client/client.csproj
+dotnet run --project UdpClient/UdpClient.csproj
 
 В клиенте доступны команды:
 
