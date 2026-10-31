@@ -92,7 +92,22 @@ class Program
                     continue;
                 }
 
-                experimentTask = RunExperiment(socket);
+                try
+                {
+                    ExperimentConfig config =
+                        ExperimentConfig.ReadFromConsole();
+
+                    experimentTask = RunExperiment(
+                        socket,
+                        config
+                    );
+                }
+                catch (ArgumentException ex)
+                {
+                    Console.WriteLine(
+                        $"Ошибка конфигурации: {ex.Message}"
+                    );
+                }
             }
         }
 
@@ -123,12 +138,13 @@ class Program
     // Последовательность PING не сбрасываем между сериями
     static ushort nextSequence = 0;
 
-static async Task RunExperiment(Socket socket)
+static async Task RunExperiment(
+    Socket socket,
+    ExperimentConfig config)
 {
-    const int sampleCount = 50;
-    const int intervalMs = 500;
-
-    string experimentId = "baseline";
+    int sampleCount = config.SampleCount;
+    int intervalMs = config.IntervalMs;
+    string experimentId = config.ExperimentId;
 
     TelemetryTracker tracker = new();
 
@@ -226,7 +242,16 @@ static async Task RunExperiment(Socket socket)
             );
         }
 
-        PrintStatistics(tracker.Statistics);
+        PrintStatistics(tracker.Statistics, experimentId);
+
+    SummaryCsvLogger summaryLogger = new(
+        Path.Combine("docs", "latency_summary.csv")
+    );
+
+    summaryLogger.WriteSummary(
+        experimentId,
+        tracker.Statistics
+    );
 
         activeTracker = null;
     }
@@ -363,10 +388,10 @@ static async Task RunExperiment(Socket socket)
         );
     }
 
-    static void PrintStatistics(TelemetryStatistics stats)
+    static void PrintStatistics(TelemetryStatistics stats, string experimentId)
     {
         Console.WriteLine();
-        Console.WriteLine("===== РЕЗУЛЬТАТЫ BASELINE =====");
+        Console.WriteLine($"===== РЕЗУЛЬТАТЫ {experimentId.ToUpperInvariant()} =====");
         Console.WriteLine($"Отправлено: {stats.Sent}");
         Console.WriteLine($"Получено: {stats.Received}");
         Console.WriteLine($"Тайм-ауты: {stats.TimedOut}");
