@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\protocol\Protocol.csproj" />
+    <ProjectReference Include="..\telemetry\Telemetry.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
