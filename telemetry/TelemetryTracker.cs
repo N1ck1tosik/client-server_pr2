@@ -30,7 +30,8 @@ public class TelemetryTracker
     public void RegisterPing(
         ushort sequence,
         ulong sentTimeUs,
-        string experimentId)
+        string experimentId,
+        int sample)
     {
         if (inFlight.Count >= maxRecords)
             throw new InvalidOperationException(
@@ -46,7 +47,8 @@ public class TelemetryTracker
         {
             SequenceNumber = sequence,
             SentTimeUs = sentTimeUs,
-            ExperimentId = experimentId
+            ExperimentId = experimentId,
+            Sample = sample
         });
 
         Statistics.OnSent();
@@ -93,6 +95,7 @@ public class TelemetryTracker
         record.Status = ResponseStatus.Received;
 
         Statistics.OnReceived(rttMs);
+        record.SrttMs = Statistics.SrttMs;
 
         return ResponseStatus.Received;
     }
@@ -129,6 +132,10 @@ public class TelemetryTracker
     }
 
     // Очистка записей после завершения серии
+    public List<FlightRecord> GetAllRecords()
+{
+    return new List<FlightRecord>(inFlight.Values);
+}
     public void ClearRecords()
     {
         inFlight.Clear();

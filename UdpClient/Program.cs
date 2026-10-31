@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Protocol;
 using Telemetry;
+using System.IO;
 
 class Program
 {
@@ -122,71 +123,119 @@ class Program
     // Последовательность PING не сбрасываем между сериями
     static ushort nextSequence = 0;
 
-    static async Task RunExperiment(Socket socket)
-    {
-        const int sampleCount = 50;
-        const int intervalMs = 500;
+static async Task RunExperiment(Socket socket)
+{
+    const int sampleCount = 50;
+    const int intervalMs = 500;
 
-        TelemetryTracker tracker = new();
+    string experimentId = "baseline";
+
+    TelemetryTracker tracker = new();
+
+    // Файл в каталоге docs репозитория
+    string csvPath = Path.Combine(
+        "docs",
+        "latency_samples.csv"
+    );
+
+    CsvLogger logger = new(csvPath);
+
+    lock (trackerLock)
+    {
+        activeTracker = tracker;
+    }
+
+    Console.WriteLine(
+        $"Начата серия {experimentId}: " +
+        $"{sampleCount} PING, интервал {intervalMs} мс."
+    );
+
+    for (int i = 0; i < sampleCount; i++)
+    {
+        ushort sequence = nextSequence++;
+
+        ulong sentUs = GetTimeUs();
+
+        byte[] ping = PacketSerializer.SerializePing(
+            sequence,
+            sentUs
+        );
 
         lock (trackerLock)
         {
-            activeTracker = tracker;
+            tracker.RegisterPing(
+                sequence,
+                sentUs,
+                experimentId,
+                i + 1
+            );
+        }
+
+        lock (socketLock)
+        {
+            socket.Send(ping);
         }
 
         Console.WriteLine(
-            "Начата серия baseline: 50 PING, интервал 500 мс."
+            $"PING #{sequence} отправлен."
         );
 
-        for (int i = 0; i < sampleCount; i++)
-        {
-            ushort sequence = nextSequence++;
-
-            ulong sentUs = GetTimeUs();
-
-            byte[] ping = PacketSerializer.SerializePing(
-                sequence,
-                sentUs
-            );
-
-            // Регистрируем до отправки, чтобы быстрый
-            // PONG не пришёл раньше записи inFlight.
-            lock (trackerLock)
-            {
-                tracker.RegisterPing(
-                    sequence,
-                    sentUs,
-                    "baseline"
-                );
-            }
-
-            lock (socketLock)
-            {
-                socket.Send(ping);
-            }
-
-            Console.WriteLine($"PING #{sequence} отправлен.");
-
-            await Task.Delay(intervalMs);
-
-            lock (trackerLock)
-            {
-                tracker.Expire(GetTimeUs());
-            }
-        }
-
-        // Дополнительное ожидание для последних ответов
-        await Task.Delay(1100);
+        await Task.Delay(intervalMs);
 
         lock (trackerLock)
         {
             tracker.Expire(GetTimeUs());
-
-            PrintStatistics(tracker.Statistics);
-
-            activeTracker = null;
         }
     }
+
+    // Ожидаем последние PONG
+    await Task.Delay(1100);
+
+    lock (trackerLock)
+    {
+        tracker.Expire(GetTimeUs());
+
+        // Сохраняем все измерения
+        var records = tracker.GetAllRecords();
+
+        records.Sort(
+            (a, b) => a.Sample.CompareTo(b.Sample)
+        );
+
+        foreach (var record in records)
+        {
+            string status = record.Status switch
+            {
+                ResponseStatus.Received => "received",
+                ResponseStatus.Timeout => "timeout",
+                ResponseStatus.LateResponse => "late_response",
+                ResponseStatus.DuplicateResponse => "duplicate_response",
+                ResponseStatus.UnknownResponse => "unknown_response",
+                ResponseStatus.InvalidResponse => "invalid_response",
+                _ => "pending"
+            };
+
+            logger.WriteSample(
+                record.ExperimentId,
+                record.Sample,
+                record.SequenceNumber,
+                record.SentTimeUs / 1000.0,
+                record.RttMs,
+                record.SrttMs,
+                status
+            );
+        }
+
+        PrintStatistics(tracker.Statistics);
+
+        activeTracker = null;
+    }
+
+    Console.WriteLine(
+        $"Результаты сохранены в {csvPath}"
+    );
+}
+
 
     static async Task ReceiveLoop(
         Socket socket,
