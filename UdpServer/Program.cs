@@ -5,11 +5,39 @@ using System.Net.Sockets;
 using System.Text;
 using System.Diagnostics;
 using Protocol;
-
+using System.Threading.Tasks;
 class Program
 {
+    static readonly NetworkSimulator simulator = new();
     static void Main()
     {
+        Console.WriteLine("Выберите режим симуляции:");
+        Console.WriteLine("1 - baseline");
+        Console.WriteLine("2 - delay_50");
+        Console.WriteLine("3 - delay_100");
+        Console.WriteLine("4 - jitter");
+        Console.WriteLine("5 - loss_5");
+        Console.WriteLine("6 - combined");
+
+        Console.Write("Режим: ");
+
+        string? choice = Console.ReadLine();
+
+        string mode = choice switch
+        {
+            "1" => "baseline",
+            "2" => "delay_50",
+            "3" => "delay_100",
+            "4" => "jitter",
+            "5" => "loss_5",
+            "6" => "combined",
+            _ => "baseline"
+        };
+
+        simulator.SetMode(mode);
+
+        Console.WriteLine($"Активный режим: {simulator.Mode}");
+
         // Создание UDP-сокета
         using Socket socket = new Socket(
             AddressFamily.InterNetwork,
@@ -56,39 +84,24 @@ class Program
 
             if (receivedBytes[0] == (byte)PacketType.Ping)
             {
-                // Фиксируем время получения пакета
-                ulong serverReceiveTimeUs = GetTimeUs();
+                ulong receiveTimeUs = GetTimeUs();
 
                 if (PacketSerializer.TryDeserializePing(
                     receivedBytes,
                     out PingPacket? ping))
                 {
-                    // Время перед формированием ответа
-                    ulong serverSendTimeUs = GetTimeUs();
-
-                    // Сериализация PONG
-                    byte[] pongBytes =
-                        PacketSerializer.SerializePong(
-                            ping!.SequenceNumber,
-                            ping.ClientSendTimeUs,
-                            serverReceiveTimeUs,
-                            serverSendTimeUs
-                        );
-
-                    // Отправка PONG клиенту
-                    socket.SendTo(
-                        pongBytes,
-                        clientEndPoint
-                    );
-
-                    Log(
-                        $"PING #{ping.SequenceNumber} получен. " +
-                        "PONG отправлен."
+                    // Создаём независимую задачу обработки PING.
+                    // Сервер продолжает принимать следующие пакеты.
+                    _ = ProcessPingAsync(
+                        socket,
+                        clientEndPoint,
+                        ping!,
+                        receiveTimeUs
                     );
                 }
                 else
                 {
-                    Log("Ошибка: некорректный PING-пакет.");
+                    Log("Получен некорректный PING.");
                 }
 
                 continue;
@@ -202,4 +215,59 @@ class Program
             $"[{DateTime.Now:HH:mm:ss}] {message}"
         );
     }
+
+    static async Task ProcessPingAsync(
+        Socket socket,
+        EndPoint clientEndPoint,
+        PingPacket ping,
+        ulong receiveTimeUs)
+    {
+        try
+        {
+            // Проверяем вероятность потери пакета
+            if (simulator.ShouldDrop())
+            {
+                Log($"PING #{ping.SequenceNumber} потерян (симуляция).");
+                return;
+            }
+
+            // Применяем искусственную задержку
+            int delayMs = simulator.GetDelayMs();
+
+            if (delayMs > 0)
+            {
+                Log(
+                    $"PING #{ping.SequenceNumber}: " +
+                    $"задержка {delayMs} мс."
+                );
+
+                await Task.Delay(delayMs);
+            }
+
+            // Фиксируем время непосредственно перед отправкой
+            ulong sendTimeUs = GetTimeUs();
+
+            byte[] pong = PacketSerializer.SerializePong(
+                ping.SequenceNumber,
+                ping.ClientSendTimeUs,
+                receiveTimeUs,
+                sendTimeUs
+            );
+
+            socket.SendTo(pong, clientEndPoint);
+
+            Log(
+                $"PING #{ping.SequenceNumber} обработан. " +
+                $"PONG отправлен."
+            );
+        }
+        catch (Exception ex)
+        {
+            Log(
+                $"Ошибка обработки PING #{ping.SequenceNumber}: " +
+                ex.Message
+            );
+        }
+    }
+
 }
